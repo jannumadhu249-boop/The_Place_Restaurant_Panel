@@ -33,6 +33,8 @@ export default function SeatGuestsModal({
   availableTables = [],
   preselectedTable = '',
   servers = [],
+  // When seating a reserved guest, pass these to skip re-entry
+  reservationData = null,
 }) {
   // null = not fetched yet (fall back to props), [] = fetched but empty
   const [tables, setTables] = useState(null);
@@ -48,6 +50,9 @@ export default function SeatGuestsModal({
   const [covers, setCovers] = useState('');
   const [server, setServer] = useState('');
   const [notes, setNotes] = useState('');
+
+  // Whether this modal is in "seat reserved guest" mode (pre-filled, no table selector)
+  const isReservedSeat = Boolean(reservationData);
 
   const tableOptions = useMemo(() => {
     const source = tables ?? availableTables;
@@ -121,13 +126,22 @@ export default function SeatGuestsModal({
   // Reset the form on open and pull live tables / captains
   useEffect(() => {
     if (!isOpen) return;
-    setSelectedTable(preselectedTable || '');
-    setGuestName('');
-    setPhone('');
+    // Pre-fill form for reserved guest so staff don't re-enter info
+    if (reservationData) {
+      setSelectedTable(preselectedTable || '');
+      setGuestName(reservationData.guest || '');
+      setPhone(reservationData.phone || '');
+      setCovers(String(reservationData.covers || ''));
+      setNotes(reservationData.specialRequest || '');
+    } else {
+      setSelectedTable(preselectedTable || '');
+      setGuestName('');
+      setPhone('');
+      setCovers('');
+      setNotes('');
+    }
     setPhoneError('');
-    setCovers('');
     setServer('');
-    setNotes('');
     setError('');
     setIsSubmitting(false);
     setTables(null);
@@ -166,10 +180,20 @@ export default function SeatGuestsModal({
     }
     setPhoneError('');
 
-    const tableObj = tableOptions.find((t) => String(t.id) === String(selectedTable));
-    if (!tableObj) {
-      setError('Please select an available table.');
-      return;
+    // For reserved-guest seating, use the pre-known table object from reservationData
+    let tableObj;
+    if (isReservedSeat) {
+      tableObj = {
+        id: reservationData.tableId,
+        mongoId: reservationData.tableMongoId || reservationData.tableId,
+        seats: 30,
+      };
+    } else {
+      tableObj = tableOptions.find((t) => String(t.id) === String(selectedTable));
+      if (!tableObj) {
+        setError('Please select an available table.');
+        return;
+      }
     }
 
     const coverCount = Number(covers);
@@ -177,7 +201,7 @@ export default function SeatGuestsModal({
       setError('Enter the number of covers (guests).');
       return;
     }
-    if (tableObj.seats && coverCount > tableObj.seats) {
+    if (!isReservedSeat && tableObj.seats && coverCount > tableObj.seats) {
       setError(
         `Table ${tableObj.id} seats only ${tableObj.seats} guests. Reduce covers or pick another table.`
       );
@@ -192,6 +216,12 @@ export default function SeatGuestsModal({
     if (phone.trim()) payload.customerPhone = phone.replace(/\D/g, '');
     if (server) payload.assignedStaffId = server;
     if (notes.trim()) payload.specialNotes = notes.trim();
+
+    // If seating a reserved guest, include reservationId so the backend links the session
+    if (isReservedSeat && reservationData.reservationId) {
+      payload.reservationId = reservationData.reservationId;
+      payload.sessionType = 'reservation';
+    }
 
     setIsSubmitting(true);
     try {
@@ -216,7 +246,7 @@ export default function SeatGuestsModal({
 
       const session = data.session || data.data?.session || data.data || null;
       onSeated?.({
-        table: tableObj.id,
+        table: isReservedSeat ? reservationData.tableId : tableObj.id,
         covers: coverCount,
         guest: payload.customerName,
         session,
@@ -234,7 +264,8 @@ export default function SeatGuestsModal({
       <div className="svc-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="svc-modal-header">
           <div className="svc-modal-title">
-            <Utensils size={20} color="var(--primary)" /> Seat Guests
+            <Utensils size={20} color="var(--primary)" />
+            {isReservedSeat ? 'Seat Reserved Guest' : 'Seat Guests'}
           </div>
           <button type="button" className="svc-modal-close-btn" onClick={onClose}>
             <X size={18} />
@@ -264,33 +295,53 @@ export default function SeatGuestsModal({
                 <span>{error}</span>
               </div>
             )}
-            <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 16 }}>
-              <div className="form-group">
-                <label className="form-label">Select Available Table *</label>
-                <select
-                  className="form-control"
-                  value={selectedTable}
-                  onChange={(e) => setSelectedTable(e.target.value)}
-                  required
-                  disabled={isLoadingTables && tableOptions.length === 0}
-                >
-                  <option value="" disabled>
-                    {isLoadingTables && tableOptions.length === 0
-                      ? 'Loading available tables…'
-                      : 'Choose a table'}
-                  </option>
-                  {tableOptions.map((t) => (
-                    <option key={t.mongoId || t.id} value={t.id}>
-                      {t.id} — {t.sectionLabel || t.section} ({t.seats} seats)
-                    </option>
-                  ))}
-                </select>
-                {!isLoadingTables && tableOptions.length === 0 && (
-                  <div style={{ fontSize: 12, color: '#b45309', marginTop: 6 }}>
-                    No tables are currently available. Free up a table or refresh the floor plan.
-                  </div>
-                )}
+
+            {/* Reserved guest info banner — no table selector needed */}
+            {isReservedSeat ? (
+              <div style={{
+                padding: '12px 14px',
+                background: '#eff6ff',
+                borderRadius: 10,
+                border: '1.5px solid #bfdbfe',
+                marginBottom: 14,
+                fontSize: 13,
+                color: '#1e40af',
+              }}>
+                <strong>Reservation confirmed</strong> — details are pre-filled from the reservation.
+                Verify with the guest and click <em>Confirm &amp; Seat Guests</em>.
               </div>
+            ) : null}
+
+            <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: 16 }}>
+              {/* Table selector — only for walk-ins */}
+              {!isReservedSeat && (
+                <div className="form-group">
+                  <label className="form-label">Select Available Table *</label>
+                  <select
+                    className="form-control"
+                    value={selectedTable}
+                    onChange={(e) => setSelectedTable(e.target.value)}
+                    required
+                    disabled={isLoadingTables && tableOptions.length === 0}
+                  >
+                    <option value="" disabled>
+                      {isLoadingTables && tableOptions.length === 0
+                        ? 'Loading available tables…'
+                        : 'Choose a table'}
+                    </option>
+                    {tableOptions.map((t) => (
+                      <option key={t.mongoId || t.id} value={t.id}>
+                        {t.id} — {t.sectionLabel || t.section} ({t.seats} seats)
+                      </option>
+                    ))}
+                  </select>
+                  {!isLoadingTables && tableOptions.length === 0 && (
+                    <div style={{ fontSize: 12, color: '#b45309', marginTop: 6 }}>
+                      No tables are currently available. Free up a table or refresh the floor plan.
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="form-group">
                 <label className="form-label">Guest Name *</label>
@@ -381,7 +432,7 @@ export default function SeatGuestsModal({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={tableOptions.length === 0 || isSubmitting}
+              disabled={(!isReservedSeat && tableOptions.length === 0) || isSubmitting}
             >
               <CheckCircle2 size={16} /> {isSubmitting ? 'Seating…' : 'Confirm & Seat Guests'}
             </button>

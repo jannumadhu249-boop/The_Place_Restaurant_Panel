@@ -6,6 +6,7 @@ import {
   Printer,
   Banknote,
   Globe,
+  CreditCard,
   Tag,
   Loader2,
   AlertCircle,
@@ -94,6 +95,8 @@ export default function CheckoutPaymentModal({
 }) {
   const [payMethod, setPayMethod] = useState('Cash');
   const [cashReceived, setCashReceived] = useState('');
+  const [splitCash, setSplitCash] = useState('');
+  const [splitOnline, setSplitOnline] = useState('');
   const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponError, setCouponError] = useState('');
@@ -183,6 +186,8 @@ export default function CheckoutPaymentModal({
     if (!isOpen) return;
     setPayMethod('Cash');
     setCashReceived('');
+    setSplitCash('');
+    setSplitOnline('');
     setCouponCode('');
     setAppliedCoupon(null);
     setCouponError('');
@@ -262,15 +267,59 @@ export default function CheckoutPaymentModal({
       return;
     }
 
+    // Determine cashAmount and onlineAmount based on tender selection
+    let finalCashAmount = 0;
+    let finalOnlineAmount = 0;
+
+    if (payMethod === 'Cash') {
+      finalCashAmount = grandTotal;
+      finalOnlineAmount = 0;
+    } else if (payMethod === 'Online') {
+      finalCashAmount = 0;
+      finalOnlineAmount = grandTotal;
+    }
+    /*
+    // Split payment commented out per backend flow requirements
+    else if (payMethod === 'Split') {
+      finalCashAmount = Number(splitCash) || 0;
+      finalOnlineAmount = Number(splitOnline) || 0;
+
+      const totalSplit = finalCashAmount + finalOnlineAmount;
+      if (totalSplit <= 0) {
+        setCheckoutError('Please enter valid cash and online amounts for split payment.');
+        return;
+      }
+      if (totalSplit < grandTotal) {
+        setCheckoutError(`Total split amount (${money(totalSplit)}) is less than the grand total (${money(grandTotal)}).`);
+        return;
+      }
+    }
+    */
+
     setIsSubmitting(true);
     try {
-      const res = await fetch(URLS.CheckoutDineIn, {
-        method: 'PUT',
+     
+      // const res = await fetch(URLS.CheckoutDineIn, {
+      //   method: 'PUT',
+      //   headers: getAuthHeaders(),
+      //   body: JSON.stringify({
+      //     sessionId,
+      //     paymentStatus: 'paid',
+      //     paymentMethod: payMethod.toLowerCase(),
+      //   }),
+      // });
+ 
+
+      const res = await fetch(URLS.CompletePayment, {
+        method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
           sessionId,
+          cashAmount: finalCashAmount,
+          onlineAmount: finalOnlineAmount,
           paymentStatus: 'paid',
           paymentMethod: payMethod.toLowerCase(),
+          status: 'completed',
         }),
       });
 
@@ -290,10 +339,11 @@ export default function CheckoutPaymentModal({
       onCompleteCheckout({
         sessionId,
         table: session.table,
-        payMethod,
+        payMethod: payMethod === 'Split' ? 'Cash + Online' : payMethod,
         grandTotal,
-        cashReceived: Number(cashReceived) || grandTotal,
+        cashReceived: payMethod === 'Cash' ? (Number(cashReceived) || grandTotal) : finalCashAmount,
         invoice: data.invoice || data.data?.invoice || null,
+        paymentData: data,
       });
     } catch (err) {
       console.warn('Failed to checkout dine-in session:', err);
@@ -423,7 +473,7 @@ export default function CheckoutPaymentModal({
                 </div>
               </div>
 
-              <button
+              {/* <button
                 type="button"
                 className="btn btn-outline"
                 style={{ width: '100%', marginTop: 14, justifyContent: 'center' }}
@@ -433,7 +483,7 @@ export default function CheckoutPaymentModal({
                 }}
               >
                 <Printer size={15} /> Print Pre-Bill
-              </button>
+              </button> */}
             </div>
 
             {/* Payment Option Selector & Details */}
@@ -521,21 +571,38 @@ export default function CheckoutPaymentModal({
               </div>
 
               {/* Cash / Online Tenders */}
-              <div className="svc-checkout-tender-tabs">
+              <div className="svc-checkout-tender-tabs" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 <button
                   type="button"
                   className={`svc-checkout-tender-btn ${payMethod === 'Cash' ? 'active' : ''}`}
                   onClick={() => setPayMethod('Cash')}
                 >
-                  <Banknote size={18} /> Cash
+                  <Banknote size={16} /> Cash
                 </button>
                 <button
                   type="button"
                   className={`svc-checkout-tender-btn ${payMethod === 'Online' ? 'active' : ''}`}
                   onClick={() => setPayMethod('Online')}
                 >
-                  <Globe size={18} /> Online
+                  <Globe size={16} /> Online
                 </button>
+                {/* 
+                // Split tender tab commented out
+                <button
+                  type="button"
+                  className={`svc-checkout-tender-btn ${payMethod === 'Split' ? 'active' : ''}`}
+                  onClick={() => {
+                    setPayMethod('Split');
+                    if (!splitCash && !splitOnline) {
+                      const half = Math.round(grandTotal / 2);
+                      setSplitCash(String(half));
+                      setSplitOnline(String(grandTotal - half));
+                    }
+                  }}
+                >
+                  <CreditCard size={16} /> Split
+                </button>
+                */}
               </div>
 
               {/* Cash field is active */}
@@ -547,15 +614,19 @@ export default function CheckoutPaymentModal({
                       <input
                         type="number"
                         className="form-control"
-                        placeholder="e.g. 1000"
+                        placeholder={String(grandTotal)}
                         value={cashReceived}
                         onChange={(e) => setCashReceived(e.target.value)}
                       />
                       <span className="svc-input-addon">₹</span>
                     </div>
                   </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: '#64748b', marginTop: 8 }}>
+                    <span>Settling Cash: <strong>{money(grandTotal)}</strong></span>
+                    {/* <span>Online: <strong>₹0</strong></span> */}
+                  </div>
                   {cashReceived && (
-                    <div style={{ marginTop: 10, fontSize: 13, fontWeight: 700, color: '#059669' }}>
+                    <div style={{ marginTop: 8, fontSize: 13, fontWeight: 700, color: '#059669' }}>
                       Change to return: {money(Math.max(0, Number(cashReceived) - grandTotal))}
                     </div>
                   )}
@@ -564,10 +635,68 @@ export default function CheckoutPaymentModal({
 
               {/* Online payment confirmation */}
               {payMethod === 'Online' && (
-                <div style={{ background: '#f8fafc', padding: 14, borderRadius: 12, border: '1.5px solid #e2e8f0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
-                  <span>✓ Online payment of {money(grandTotal)} collected via payment gateway / UPI terminal</span>
+                <div style={{ background: '#f8fafc', padding: 14, borderRadius: 12, border: '1.5px solid #e2e8f0', textAlign: 'center' }}>
+                  <div style={{ fontSize: 13, color: '#0f172a', fontWeight: 600, marginBottom: 4 }}>
+                    Online Payment: <span style={{ color: 'var(--primary)', fontWeight: 800 }}>{money(grandTotal)}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#64748b' }}>
+                    Collected via UPI QR, Card swipe, or Payment Gateway
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: '#64748b', marginTop: 10, paddingTop: 8, borderTop: '1px dashed #cbd5e1' }}>
+                    <span>Cash Amount: <strong>₹0</strong></span>
+                    {/* <span>Online Amount: <strong>{money(grandTotal)}</strong></span> */}
+                  </div>
                 </div>
               )}
+
+              {/* 
+              // Split payment confirmation commented out
+              {payMethod === 'Split' && (
+                <div style={{ background: '#f8fafc', padding: 14, borderRadius: 12, border: '1.5px solid #e2e8f0' }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a', marginBottom: 10 }}>
+                    Split Between Cash &amp; Online
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontSize: 12 }}>Cash Amount (₹)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        className="form-control"
+                        placeholder="0"
+                        value={splitCash}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSplitCash(val);
+                          const num = Number(val) || 0;
+                          setSplitOnline(String(Math.max(0, grandTotal - num)));
+                        }}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label" style={{ fontSize: 12 }}>Online Amount (₹)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        className="form-control"
+                        placeholder="0"
+                        value={splitOnline}
+                        onChange={(e) => setSplitOnline(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginTop: 10, paddingTop: 8, borderTop: '1px dashed #cbd5e1' }}>
+                    <span>Total Split: <strong>{money((Number(splitCash) || 0) + (Number(splitOnline) || 0))}</strong></span>
+                    <span>Required: <strong>{money(grandTotal)}</strong></span>
+                  </div>
+                  {((Number(splitCash) || 0) + (Number(splitOnline) || 0)) < grandTotal && (
+                    <div style={{ marginTop: 6, fontSize: 11.5, color: '#dc2626', fontWeight: 600 }}>
+                      Remaining: {money(grandTotal - ((Number(splitCash) || 0) + (Number(splitOnline) || 0)))}
+                    </div>
+                  )}
+                </div>
+              )}
+              */}
             </div>
           </div>
         </div>

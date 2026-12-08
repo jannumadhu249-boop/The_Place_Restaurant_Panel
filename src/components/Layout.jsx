@@ -38,6 +38,7 @@ export default function Layout({ onLogout }) {
     { section: 'Overview' },
     { to: '/', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/orders', label: 'Order Management', icon: ShoppingCart },
+    // { to: '/dine-in-orders', label: 'Dine-in Orders', icon: ShoppingCart },
 
     { section: 'Service Options' },
     { to: '/service/dine-in', label: 'Dine-in', icon: Armchair },

@@ -25,6 +25,39 @@ import OrderFoodPanel from './OrderFoodPanel';
 import SessionOrdersCard from './SessionOrdersCard';
 import { URLS } from '../../../url';
 
+// ── RESERVATION PERSISTENCE HELPERS ─────────────────────────────────
+const RESERVATIONS_KEY = 'dinein_reservations';
+
+const loadPersistedReservations = () => {
+  try {
+    return JSON.parse(localStorage.getItem(RESERVATIONS_KEY) || '{}');
+  } catch {
+    return {};
+  }
+};
+
+const savePersistedReservations = (reservations) => {
+  try {
+    localStorage.setItem(RESERVATIONS_KEY, JSON.stringify(reservations));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const removePersistedReservation = (tableId) => {
+  const all = loadPersistedReservations();
+  delete all[tableId];
+  savePersistedReservations(all);
+};
+
+// A table is effectively "reserved" (blocked) only within the hold window before startAt
+const isWithinReservationWindow = (startAt, endAt, holdMins = 20) => {
+  const now = Date.now();
+  const start = new Date(startAt).getTime();
+  const end = new Date(endAt).getTime();
+  return now >= start - holdMins * 60000 && now <= end;
+};
+
 // ── BACKEND ENUMS (dine-in tables) ──────────────────────────────
 const SECTION_LABELS = {
   main_dining: 'Main Dining',
@@ -248,7 +281,38 @@ function DineIn() {
       else if (Array.isArray(result)) rawTables = result;
 
       const mappedTables = rawTables.map(mapTable);
-      setTables(mappedTables);
+
+      // ── Restore persisted reservations so a page refresh doesn't wipe them ──
+      const savedRes = loadPersistedReservations();
+      const holdMins = 20; // minutes before startAt to block the table
+      const tablesWithRes = mappedTables.map((t) => {
+        const res = savedRes[t.id];
+        if (!res) return t;
+        // Only block the table if we're within the reservation window
+        if (isWithinReservationWindow(res.startAt, res.endAt, holdMins)) {
+          return {
+            ...t,
+            status: 'reserved',
+            statusLabel: formatStatus('reserved'),
+            guest: res.guest,
+            phone: res.phone,
+            covers: res.covers,
+            reservedFor: res.reserveTime,
+            reservedOn: res.reserveDate,
+            reservationId: res.reservationId || null,
+            startAt: res.startAt,
+            endAt: res.endAt,
+            specialRequest: res.specialRequest || '',
+          };
+        }
+        // Outside the window → table is still available, but show upcoming badge
+        return {
+          ...t,
+          upcomingReservation: res,
+        };
+      });
+
+      setTables(tablesWithRes);
 
       // Drop cached sessions whose table is no longer occupied
       // (skipped when the backend does not expose table ids)
@@ -533,15 +597,22 @@ function DineIn() {
   };
 
   // ── SEAT GUESTS ─────────────────────────────────────────────────────
-  const openSeatModal = (preselectedTableId = '') => {
+  const [reservedGuestData, setReservedGuestData] = useState(null);
+
+  const openSeatModal = (preselectedTableId = '', reservationInfo = null) => {
     setPreselectedSeatTable(preselectedTableId || (availableTables[0]?.id || ''));
+    setReservedGuestData(reservationInfo || null);
     setIsSeatModalOpen(true);
   };
 
   // Called by <SeatGuestsModal /> after it successfully creates the session
   const handleSeated = async ({ table, covers, guest }) => {
     setIsSeatModalOpen(false);
-    if (table) setSelectedTable(table);
+    if (table) {
+      setSelectedTable(table);
+      // Remove any persisted reservation for this table — it's now seated
+      removePersistedReservation(table);
+    }
     setActionMode(null);
     showToast(`✓ ${guest || 'Walk-in Guest'} seated at Table ${table} · ${covers} covers!`);
     await refreshDineIn();
@@ -549,37 +620,63 @@ function DineIn() {
 
   // ── RESERVE TABLE ───────────────────────────────────────────────────
   // Called by <ReserveTablePanel /> after the reservation was created via the API
-  const handleReserveTable = ({ tableId, guest, phone, covers, reserveDate, reserveTime, reservation }) => {
+  const handleReserveTable = ({ tableId, guest, phone, covers, reserveDate, reserveTime, startAt, endAt, reservation, specialRequest }) => {
+    const holdMins = settings.reservationHoldMins || 20;
+    const withinWindow = startAt && endAt ? isWithinReservationWindow(startAt, endAt, holdMins) : true;
+
+    // Always persist so we can restore it after a page refresh
+    const resEntry = {
+      guest, phone, covers, reserveDate, reserveTime,
+      startAt: startAt || null,
+      endAt: endAt || null,
+      specialRequest: specialRequest || '',
+      reservationId: reservation?._id || reservation?.reservationId || null,
+      tableId,
+    };
+    const allRes = loadPersistedReservations();
+    allRes[tableId] = resEntry;
+    savePersistedReservations(allRes);
+
     setTables((prev) =>
-      prev.map((tab) =>
-        tab.id === tableId
-          ? {
-              ...tab,
-              status: 'reserved',
-              statusLabel: formatStatus('reserved'),
-              guest,
-              phone,
-              covers,
-              reservedFor: reserveTime,
-              reservedOn: reserveDate,
-              reservationId:
-                reservation?._id ||
-                reservation?.reservationId ||
-                tab.reservationId ||
-                null,
-            }
-          : tab
-      )
+      prev.map((tab) => {
+        if (tab.id !== tableId) return tab;
+        return {
+          ...tab,
+          // Only mark reserved if we're within the hold window
+          status: withinWindow ? 'reserved' : tab.status,
+          statusLabel: withinWindow ? formatStatus('reserved') : tab.statusLabel,
+          guest: withinWindow ? guest : tab.guest,
+          phone: withinWindow ? phone : tab.phone,
+          covers: withinWindow ? covers : tab.covers,
+          reservedFor: reserveTime,
+          reservedOn: reserveDate,
+          startAt: startAt || null,
+          endAt: endAt || null,
+          reservationId:
+            reservation?._id ||
+            reservation?.reservationId ||
+            tab.reservationId ||
+            null,
+          // Always attach upcomingReservation so the card can show the badge
+          upcomingReservation: withinWindow ? null : resEntry,
+        };
+      })
     );
     setActionMode(null);
     const today = new Date();
     const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
     const when = reserveDate && reserveDate !== todayStr ? `${reserveDate} at ${reserveTime}` : reserveTime;
-    showToast(`✓ Table ${tableId} reserved for ${guest} · ${when}.`);
+    if (withinWindow) {
+      showToast(`✓ Table ${tableId} reserved for ${guest} · ${when}.`);
+    } else {
+      showToast(`✓ Reservation saved for ${guest} at ${when}. Table will be blocked 20 min before.`);
+    }
   };
 
   // Called by <ReserveTablePanel /> after the reservation was cancelled via the API
   const handleReservationCancelled = ({ tableId }) => {
+    // Remove from localStorage so it doesn't restore on next refresh
+    removePersistedReservation(tableId);
     setTables((prev) =>
       prev.map((tab) =>
         tab.id === tableId
@@ -888,24 +985,43 @@ function DineIn() {
 
         {/* Informative Box */}
         {t.status === 'available' ? (
-          <div
-            style={{
-              padding: '12px 14px',
-              background: '#f0fdf4',
-              borderRadius: 12,
-              border: '1.5px solid #a7f3d0',
-              marginBottom: 16,
-              fontSize: 13,
-              color: '#166534',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
-          >
-            <CheckCircle2 size={16} color="#10b981" />
-            <span>Table {t.id} is clean, available, and ready for seating.</span>
-          </div>
-        ) : (t.guest || t.covers || t.orderId || t.since) ? (
+          <>
+            <div
+              style={{
+                padding: '12px 14px',
+                background: '#f0fdf4',
+                borderRadius: 12,
+                border: '1.5px solid #a7f3d0',
+                marginBottom: 16,
+                fontSize: 13,
+                color: '#166534',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <CheckCircle2 size={16} color="#10b981" />
+              <span>Table {t.id} is clean, available, and ready for seating.</span>
+            </div>
+            {/* Upcoming reservation badge */}
+            {t.upcomingReservation && (
+              <div style={{
+                padding: '10px 14px',
+                background: '#eff6ff',
+                borderRadius: 10,
+                border: '1.5px solid #bfdbfe',
+                marginBottom: 14,
+                fontSize: 12.5,
+                color: '#1e40af',
+              }}>
+                <CalendarCheck size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                <strong>Upcoming Reservation</strong> for{' '}
+                <strong>{t.upcomingReservation.guest}</strong> at{' '}
+                <strong>{t.upcomingReservation.reserveTime}</strong> · {t.upcomingReservation.covers} covers
+              </div>
+            )}
+          </>
+        ) : (t.guest || t.covers || t.orderId || t.since || t.reservedFor) ? (
           <div style={{ padding: '14px 16px', background: sb.bg, borderRadius: 12, border: `1.5px solid ${sb.border}`, marginBottom: 18 }}>
             {t.guest && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8 }}>
@@ -913,19 +1029,25 @@ function DineIn() {
                 <strong style={{ color: '#0f172a' }}>{t.guest}</strong>
               </div>
             )}
-            {t.covers && (
+            {t.phone && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8 }}>
+                <span style={{ color: '#64748b' }}>Phone</span>
+                <strong style={{ color: '#0f172a' }}>{t.phone}</strong>
+              </div>
+            )}
+            {t.covers ? (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8 }}>
                 <span style={{ color: '#64748b' }}>Covers</span>
                 <strong style={{ color: '#0f172a' }}>{t.covers} persons</strong>
               </div>
-            )}
+            ) : null}
             {t.orderId && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 8 }}>
                 <span style={{ color: '#64748b' }}>Order</span>
                 <strong style={{ color: '#0f172a' }}>{sessionObj?.orderCode || t.orderId}</strong>
               </div>
             )}
-            {t.since && (
+            {(t.reservedFor || t.since) && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
                 <span style={{ color: '#64748b' }}>{t.status === 'reserved' ? 'Reserved for' : 'Seated since'}</span>
                 <strong style={{ color: '#0f172a' }}>{t.reservedFor || t.since}</strong>
@@ -1004,9 +1126,29 @@ function DineIn() {
                 type="button"
                 className="btn btn-primary"
                 style={{ justifyContent: 'center' }}
-                onClick={() => openSeatModal(t.id)}
+                onClick={() =>
+                  openSeatModal(t.id, {
+                    tableId: t.id,
+                    tableMongoId: t.mongoId,
+                    reservationId: t.reservationId,
+                    guest: t.guest || '',
+                    phone: t.phone || '',
+                    covers: t.covers || '',
+                    specialRequest: t.specialRequest || '',
+                  })
+                }
               >
                 <UserCheck size={15} /> Seat Reserved Guest
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ justifyContent: 'center', background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' }}
+                onClick={() => setActionMode('order')}
+                disabled={!t.session}
+                title={!t.session ? 'Seat the guest first to place a food order' : ''}
+              >
+                <ShoppingCart size={15} /> Add Food / Drinks
               </button>
               <button
                 type="button"
@@ -1452,11 +1594,12 @@ function DineIn() {
       ══════════════════════════════════════════════ */}
       <SeatGuestsModal
         isOpen={isSeatModalOpen}
-        onClose={() => setIsSeatModalOpen(false)}
+        onClose={() => { setIsSeatModalOpen(false); setReservedGuestData(null); }}
         onSeated={handleSeated}
         availableTables={availableTables}
         preselectedTable={preselectedSeatTable}
         servers={serversList}
+        reservationData={reservedGuestData}
       />
 
       <CheckoutPaymentModal

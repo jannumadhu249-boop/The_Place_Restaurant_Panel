@@ -165,12 +165,27 @@ export default function Tables() {
             ? t.sectionId.sectionName
             : t.sectionName || t.section || 'General';
 
-        const capName =
-          t.captainId && typeof t.captainId === 'object' && t.captainId.name
-            ? t.captainId.name
-            : t.assignedCaptain && typeof t.assignedCaptain === 'object' && t.assignedCaptain.name
-            ? t.assignedCaptain.name
-            : t.captain || 'Unassigned';
+        const rawCap =
+          (typeof t.captainName === 'string' && t.captainName.trim()) ||
+          (typeof t.captainId === 'object' && t.captainId?.name) ||
+          (typeof t.assignedCaptain === 'object' && t.assignedCaptain?.name) ||
+          (typeof t.assignedCaptain === 'string' && t.assignedCaptain.trim()) ||
+          (typeof t.captain === 'string' && t.captain.trim()) ||
+          '';
+
+        const capIdStr =
+          typeof t.captainId === 'object' && t.captainId?._id
+            ? t.captainId._id
+            : typeof t.captainId === 'string'
+            ? t.captainId
+            : '';
+
+        const matchedFromList =
+          !rawCap && capIdStr && Array.isArray(captainsList)
+            ? captainsList.find((c) => String(c._id || c.id) === String(capIdStr))?.name
+            : '';
+
+        const capName = rawCap || matchedFromList || 'Unassigned';
 
         return {
           id: t.tableNumber || t.tableName || `T${String(idx + 1).padStart(2, '0')}`,
@@ -196,7 +211,7 @@ export default function Tables() {
     } finally {
       setIsLoading(false);
     }
-  }, [search, statusFilter]);
+  }, [search, statusFilter, captainsList]);
 
   // Initial load
   useEffect(() => {

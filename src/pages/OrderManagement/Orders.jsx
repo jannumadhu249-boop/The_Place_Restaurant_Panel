@@ -367,9 +367,9 @@ export default function Orders() {
             <RefreshCw size={15} className={loading ? 'spin' : ''} />
             <span>Refresh</span>
           </button>
-          <button className="btn btn-outline" onClick={() => window.print()}>
+          {/* <button className="btn btn-outline" onClick={() => window.print()}>
             <Printer size={15} /> Print Report
-          </button>
+          </button> */}
         </div>
       </div>
 

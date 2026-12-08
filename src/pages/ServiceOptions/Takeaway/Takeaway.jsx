@@ -655,7 +655,7 @@ export default function Takeaway() {
                 <div className="svc-queue-actions">
                   <span className={`badge ${takeawayStatusBadge(o.status)}`}>{o.status}</span>
 
-                  <button
+                  {/* <button
                     type="button"
                     className="btn btn-outline"
                     style={{ fontSize: 12.5, padding: '7px 12px' }}
@@ -663,7 +663,7 @@ export default function Takeaway() {
                     title="View & Print Bill"
                   >
                     <Printer size={13} /> Bill
-                  </button>
+                  </button> */}
 
                   <button
                     type="button"

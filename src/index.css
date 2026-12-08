@@ -1487,3 +1487,8 @@ a.stat-card:hover .stat-open-icon {
 }
 
 
+
+/* Spin animation for loaders */
+.spin {
+  animation: fpSpin 1s linear infinite;
+}

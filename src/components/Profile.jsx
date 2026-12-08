@@ -134,6 +134,8 @@ export default function Profile() {
     if (!imagePath || typeof imagePath !== 'string') return null;
     const trimmed = imagePath.trim();
     if (!trimmed) return null;
+    
+    // Return as-is if already a complete URL or blob/data URL
     if (
       trimmed.startsWith('http://') ||
       trimmed.startsWith('https://') ||
@@ -143,9 +145,16 @@ export default function Profile() {
       return trimmed;
     }
 
+    // Clean path: normalize backslashes to forward slashes and remove leading slashes
     const clean = trimmed.replace(/\\/g, '/').replace(/^\/+/, '');
-    const base = (URLS.Image || URLS.Base || 'http://40.192.68.118:3000/').replace(/\/?$/, '/');
-    return encodeURI(`${base}${clean}`);
+    
+    // Get base URL and ensure it ends with a single slash
+    const base = (URLS.Image || URLS.Base || 'http://40.192.68.118:3000/').replace(/\/+$/, '') + '/';
+    
+    // Construct full URL
+    const fullUrl = `${base}${clean}`;
+    
+    return fullUrl;
   };
 
   const fileNameFromPath = (path) => {
@@ -217,7 +226,6 @@ export default function Profile() {
       profile: nextProfile,
       bannerPath: media.bannerPath ?? prev.bannerPath ?? null,
       logoPath: media.logoPath ?? prev.logoPath ?? null,
-      // data URLs survive refresh (server /uploads currently 404s)
       bannerDataUrl: media.bannerDataUrl ?? prev.bannerDataUrl ?? null,
       logoDataUrl: media.logoDataUrl ?? prev.logoDataUrl ?? null,
       tinCertName: media.tinCertName ?? prev.tinCertName ?? '',
@@ -231,14 +239,12 @@ export default function Profile() {
     });
   };
 
-  /** Prefer lasting data-URL cache over server paths (uploads often 404). */
-  const resolveDisplayUrl = (serverPath, cachedDataUrl, keepLocalPreviews) => {
-    return (prev) => {
-      if (keepLocalPreviews && isLocalPreview(prev)) return prev;
-      if (cachedDataUrl) return cachedDataUrl;
-      const remote = getImageUrl(serverPath);
-      return remote || prev || null;
-    };
+  /** Prefer lasting data-URL cache over server paths when available */
+  const resolveDisplayUrl = (serverPath, cachedDataUrl, keepLocalPreviews, currentValue) => {
+    if (keepLocalPreviews && isLocalPreview(currentValue)) return currentValue;
+    if (cachedDataUrl) return cachedDataUrl;
+    const remote = getImageUrl(serverPath);
+    return remote || currentValue || null;
   };
 
   /** Merge media from API — never wipe local/cached previews */
@@ -252,11 +258,11 @@ export default function Profile() {
       cached?.logoPath ||
       null;
 
-    setBannerUrl(
-      resolveDisplayUrl(coverPath, cached?.bannerDataUrl, keepLocalPreviews)
+    setBannerUrl((prev) => 
+      resolveDisplayUrl(coverPath, cached?.bannerDataUrl, keepLocalPreviews, prev)
     );
-    setLogoUrl(
-      resolveDisplayUrl(logoPath, cached?.logoDataUrl, keepLocalPreviews)
+    setLogoUrl((prev) => 
+      resolveDisplayUrl(logoPath, cached?.logoDataUrl, keepLocalPreviews, prev)
     );
 
     if (data.tinCertificate) {
@@ -302,8 +308,7 @@ export default function Profile() {
         }
       });
 
-      // Only keep images we can actually render (data URLs).
-      // Remote /uploads paths currently 404 and were showing as empty "default" tiles.
+      // Map server paths to gallery items, using cached data URLs when available
       const serverItems = pathList
         .map((path, idx) => {
           const base = fileNameFromPath(path);
@@ -312,8 +317,19 @@ export default function Profile() {
             byBase.get(base) ||
             cachedGallery[idx]?.dataUrl ||
             null;
-          if (!dataUrl) return null;
-          return { url: dataUrl, path, dataUrl, isNew: false, broken: false };
+          
+          // Use data URL if available, otherwise use the server path converted to full URL
+          const displayUrl = dataUrl || getImageUrl(path);
+          
+          if (!displayUrl) return null;
+          
+          return { 
+            url: displayUrl, 
+            path, 
+            dataUrl: dataUrl || null, 
+            isNew: false, 
+            broken: false 
+          };
         })
         .filter(Boolean);
 

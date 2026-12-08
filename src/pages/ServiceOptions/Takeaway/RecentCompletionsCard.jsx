@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Printer,
   RefreshCw,
+  File,
 } from 'lucide-react';
 import { URLS } from '../../../url';
 import { mapTakeawayOrder, takeawayStatusBadge } from './takeawayOrder';
@@ -256,7 +257,7 @@ export default function RecentCompletionsCard({
                     onClick={() => onViewBill?.(h)}
                     title="View Receipt"
                   >
-                    <Printer size={12} /> Bill
+                    <File size={12} /> Bill
                   </button>
                 </td>
               </tr>

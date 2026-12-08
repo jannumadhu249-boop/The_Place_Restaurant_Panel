@@ -157,7 +157,7 @@ export default function AddItemsModal({
 
       if (res.ok && (result.success || result.status)) {
         // If additional payment is settled with UPI or Card, record payment
-        if (additionalSubtotal > 0 && (payMethod === 'UPI' || payMethod === 'Card')) {
+        if (additionalSubtotal > 0 && (payMethod === 'Online' || payMethod === 'Cash')) {
           try {
             await fetch(`${URLS.UpdateTakeawayPayment}${targetId}/payment`, {
               method: 'PUT',
@@ -391,21 +391,21 @@ export default function AddItemsModal({
                   </button>
                   <button
                     type="button"
-                    className={`svc-checkout-tender-btn ${payMethod === 'UPI' ? 'active' : ''}`}
-                    onClick={() => setPayMethod('UPI')}
+                    className={`svc-checkout-tender-btn ${payMethod === 'Online' ? 'active' : ''}`}
+                    onClick={() => setPayMethod('Online')}
                   >
-                    <Smartphone size={14} /> UPI
+                    <Smartphone size={14} /> Online
                   </button>
-                  <button
+                  {/* <button
                     type="button"
                     className={`svc-checkout-tender-btn ${payMethod === 'Card' ? 'active' : ''}`}
                     onClick={() => setPayMethod('Card')}
                   >
                     <CreditCard size={14} /> Card
-                  </button>
+                  </button> */}
                 </div>
 
-                {payMethod === 'Cash' && additionalSubtotal > 0 && (
+                {(payMethod === 'Cash' || payMethod === 'Online') && additionalSubtotal > 0 && (
                   <div className="form-group" style={{ marginBottom: 8 }}>
                     <input
                       type="number"
